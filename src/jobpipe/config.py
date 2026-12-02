@@ -58,12 +58,19 @@ MODEL_TAILOR = os.getenv("MODEL_TAILOR", "gemini-flash-latest")
 # 2026-10-20: ollama MiniMax M3.1 Flash 42.7 (AA, read through its API) goes first,
 # above gemini-3.8-flash 40.9; one live JSON call passed. Ollama does not train on prompts.
 # Ties go to the faster provider. Re-rank when models change: scores move.
+# 2026-12-02: re-ranked on Intelligence Index v5, a rescale (LLM-Catalog ranked.json, indexVersion 5):
+#   MiniMax M3.1 Flash 29.1 | Qwen3.8 27B 20.1 | Nemotron 3 Ultra 11.8 | gemini-flash-lite-latest
+#   (= gemini-3.5-flash-lite, its modelVersion that day) 11.7 | gemini-3.1-flash-lite 6.2 | Gemma 4 31B 4.4 |
+#   gpt-oss-120b 3.8. No v5 score: gemini-3.7/3.6/3.5-flash, GLM-4.7-Flash, Nemotron 3 Super, GLM-4.5-Flash; each
+#   keeps its place just above the scored model that followed it before. Only Gemma moved (15 -> 4.4, now below
+#   GLM-4.7-Flash and Nemotron 3 Super). MODEL_TAILOR (gemini-flash-latest) stays second: the alias answered 503
+#   that day, so whether it is 3.8 (v5 30.7, which would lead) or 3.7 was not confirmed.
 TAILOR_CHAIN = [m.strip() for m in os.getenv(
     "TAILOR_CHAIN",
     ",".join([
         "ollama:minimax-m3.1-flash", MODEL_TAILOR, "gemini-3.7-flash", "groq:qwen/qwen3.8-27b", "gemini-3.6-flash",
         "gemini-3.5-flash", "ollama:nemotron-3-ultra", "gemini-flash-lite-latest",
-        "ollama:gemma4:31b", "gemini-3.1-flash-lite", "zai:glm-4.7-flash", "ollama:nemotron-3-super",
+        "gemini-3.1-flash-lite", "zai:glm-4.7-flash", "ollama:nemotron-3-super", "ollama:gemma4:31b",
         "groq:openai/gpt-oss-120b", "ollama:gpt-oss:120b", "zai:glm-4.5-flash",
     ]),
 ).split(",") if m.strip()]
