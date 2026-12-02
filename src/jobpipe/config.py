@@ -65,10 +65,15 @@ MODEL_TAILOR = os.getenv("MODEL_TAILOR", "gemini-flash-latest")
 #   keeps its place just above the scored model that followed it before. Only Gemma moved (15 -> 4.4, now below
 #   GLM-4.7-Flash and Nemotron 3 Super). MODEL_TAILOR (gemini-flash-latest) stays second: the alias answered 503
 #   that day, so whether it is 3.8 (v5 30.7, which would lead) or 3.7 was not confirmed.
+# 2026-12-02 later: Gemini 4 Hydrogen goes first: v5 54.1 at xhigh (51.0 at high, the API's default), free on
+#   the Gemini API ("Free of charge", Google's pricing page; free-tier prompts are used to improve Google's products,
+#   the same policy as the other Gemini models here). Released 2026-11-12. One live call through
+#   generate_json_chain passed (valid JSON, 91 s while Google reported high demand). Argon, Carbon and Neon are
+#   paid-only on the API.
 TAILOR_CHAIN = [m.strip() for m in os.getenv(
     "TAILOR_CHAIN",
     ",".join([
-        "ollama:minimax-m3.1-flash", MODEL_TAILOR, "gemini-3.7-flash", "groq:qwen/qwen3.8-27b", "gemini-3.6-flash",
+        "gemini-4-hydrogen", "ollama:minimax-m3.1-flash", MODEL_TAILOR, "gemini-3.7-flash", "groq:qwen/qwen3.8-27b", "gemini-3.6-flash",
         "gemini-3.5-flash", "ollama:nemotron-3-ultra", "gemini-flash-lite-latest",
         "gemini-3.1-flash-lite", "zai:glm-4.7-flash", "ollama:nemotron-3-super", "ollama:gemma4:31b",
         "groq:openai/gpt-oss-120b", "ollama:gpt-oss:120b", "zai:glm-4.5-flash",

@@ -208,6 +208,9 @@ DEFAULT_MODEL_CAPS = {
     # Flash-Lite 500. gemini-flash-latest pointed at gemini-3.8-flash that day (the
     # modelVersion of a live reply), so the chain lists the alias, never both names:
     # two names for one quota would each get a counter and double the reported room.
+    # Gemini 4 Hydrogen (2026-12-02): Google publishes no free-tier figure for Gemini 4 (AI Studio only). A guard
+    # like the Flash models' until a 429 body shows the real quotaValue.
+    "gemini-4-hydrogen": 20,
     "gemini-3.8-flash": 20,
     "gemini-3.7-flash": 20,
     "gemini-3.6-flash": 20,
