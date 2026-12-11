@@ -77,12 +77,12 @@ a model:
 <!-- funnel:start -->
 | stage | count | |
 |---|---:|---|
-| ingested | **51,680** | 11 sources, deduplicated |
-| killed on keywords | -24,706 | fewer than 2 must-haves present |
-| killed on title | -12,745 | sales roles whose JD lists your whole toolchain |
-| killed on hard rejects | -2,158 | seniority, shift work, geography |
-| **reach an LLM call** | **12,071** | 23% - *this is what protects the free tier* |
-| shortlisted | **213** | above `shortlist_min_score` |
+| ingested | **53,637** | 11 sources, deduplicated |
+| killed on keywords | -25,630 | fewer than 2 must-haves present |
+| killed on title | -13,227 | sales roles whose JD lists your whole toolchain |
+| killed on hard rejects | -2,221 | seniority, shift work, geography |
+| **reach an LLM call** | **12,559** | 23% - *this is what protects the free tier* |
+| shortlisted | **177** | above `shortlist_min_score` |
 | **queued for you** | 15/day cap | because volume is not the goal |
 <!-- funnel:end -->
 
