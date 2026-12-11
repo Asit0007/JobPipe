@@ -81,3 +81,32 @@ def test_the_link_POSITION_stays_that_of_the_raw_match():
 def test_foundit_links_are_recognised_at_all():
     """Before the hint + unwrap, _job_links returned nothing for foundit."""
     assert _job_links(WRAPPED)
+
+
+# --- Amazon SES path wrapper (Hirist, measured 2026-12-11) ------------------
+
+HIRIST = ("https://postoffice.hirist.com/CL0/https:%2F%2Fwww.hirist.com%2Fj%2F"
+          "acme-devops-engineer-1688660%3Fref=ev_recom_seg4%26utm_source=email"
+          "/1/0100019b0000-abc/Zm9vYmFy=123")
+
+
+def test_a_hirist_ses_link_unwraps_to_the_posting():
+    from jobpipe.sources.gmail_alerts import _unwrap
+    assert _unwrap(HIRIST).startswith(
+        "https://www.hirist.com/j/acme-devops-engineer-1688660?ref=ev_recom_seg4")
+    assert "postoffice" not in _unwrap(HIRIST)
+
+
+def test_a_hirist_posting_is_recognised_next_to_its_title():
+    from jobpipe.sources.gmail_alerts import _job_links, _match_link
+    text = f"Acme - DevOps Engineer (3-5 yrs) {HIRIST}\nhttps://www.hirist.com?ref=ev_x"
+    links = _job_links(text)
+    assert len(links) == 1
+    assert "hirist.com/j/acme-devops-engineer" in _match_link(
+        "Acme - DevOps Engineer (3-5 yrs)", text, links, set())
+
+
+def test_a_hirist_course_or_home_link_is_not_a_posting():
+    from jobpipe.sources.gmail_alerts import _job_links
+    course = HIRIST.replace("%2Fj%2Facme-devops-engineer-1688660", "%2Fcourse%2Faws")
+    assert _job_links(course) == []

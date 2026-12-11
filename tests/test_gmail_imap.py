@@ -62,9 +62,12 @@ def test_an_rfc2047_encoded_header_is_decoded():
 
 
 def test_plain_text_wins_over_html_for_both_backends():
-    api = gmail.body_text(_api_msg([], [("text/plain", "PLAIN BODY"),
+    # A real plain body; a placeholder under gmail.PLAIN_STUB_CHARS loses to
+    # the HTML (Hirist's "Please Enable HTML", 2026-12-11).
+    plain = "PLAIN BODY " + "with the alert's jobs listed in it. " * 8
+    api = gmail.body_text(_api_msg([], [("text/plain", plain),
                                         ("text/html", "<p>HTML BODY</p>")]))
-    imap = gmail.body_text(_imap_msg("s", "f", plain="PLAIN BODY", html="<p>HTML BODY</p>"))
+    imap = gmail.body_text(_imap_msg("s", "f", plain=plain, html="<p>HTML BODY</p>"))
     assert "PLAIN BODY" in api and "PLAIN BODY" in imap
     assert "HTML BODY" not in imap
 

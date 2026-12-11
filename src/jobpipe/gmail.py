@@ -410,6 +410,9 @@ def _part_text(part: Message) -> str:
         return payload.decode("utf-8", errors="replace")
 
 
+PLAIN_STUB_CHARS = 200
+
+
 def body_text(msg) -> str:
     """The message as readable text.
 
@@ -422,6 +425,12 @@ def body_text(msg) -> str:
     """
     plain: list[str] = []
     html: list[str] = []
+    # AMP for Email (text/x-amp-html) is markup too, and always sent beside a
+    # text/html copy. It used to fall into `plain` because its subtype is not
+    # "html": measured 2026-12-11, Naukri's "jobs applied by other ..." mail
+    # reached the model as 114k chars of raw <script>/<style> AMP source with
+    # its 24 postings buried in it. Used only if a message has nothing else.
+    amp: list[str] = []
 
     if isinstance(msg, Message):
         for part in msg.walk():
@@ -430,7 +439,9 @@ def body_text(msg) -> str:
             # An attached .html or .txt file is not the message body.
             if (part.get_content_disposition() or "") == "attachment":
                 continue
-            (html if part.get_content_subtype() == "html" else plain).append(_part_text(part))
+            sub = part.get_content_subtype()
+            (html if sub == "html" else amp if sub == "x-amp-html" else plain).append(
+                _part_text(part))
     else:
         import base64
 
@@ -439,13 +450,18 @@ def body_text(msg) -> str:
             data = part.get("body", {}).get("data")
             if data and mime.startswith("text/"):
                 raw = base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
-                (html if mime == "text/html" else plain).append(raw)
+                (html if mime == "text/html" else amp if mime == "text/x-amp-html"
+                 else plain).append(raw)
             for p in part.get("parts") or []:
                 walk(p)
 
         walk(msg.get("payload", {}))
 
     joined_plain = "".join(plain).strip()
-    if joined_plain:
+    # A tiny plain part beside real HTML is a placeholder, not the message:
+    # measured 2026-12-11, every Hirist alert's text/plain is the 18 chars
+    # "Please Enable HTML" while its text/html holds the jobs (11-61 KB), so
+    # Hirist mail parsed as nothing ("no recognisable posting link", daily).
+    if joined_plain and (len(joined_plain) >= PLAIN_STUB_CHARS or not (html or amp)):
         return joined_plain
-    return _html_to_text("".join(html))
+    return _html_to_text("".join(html or amp))

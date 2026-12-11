@@ -331,6 +331,7 @@ def test_prepare_is_sized_to_the_tailor_budget_not_the_default_15(monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "cmd_ingest", lambda: None)
     monkeypatch.setattr(cli, "cmd_score", lambda: None)
+    monkeypatch.setattr(cli, "cmd_picks", lambda: None)
     monkeypatch.setattr(cli, "cmd_notify", lambda: None)
     monkeypatch.setattr(cli, "cmd_track", lambda: None)
     monkeypatch.setattr(cli, "cmd_status", lambda: None)
@@ -360,7 +361,7 @@ def test_a_tailor_that_produces_nothing_triggers_the_fallback(monkeypatch):
     from jobpipe import cli
 
     calls = []
-    for name in ("cmd_ingest", "cmd_score", "cmd_notify", "cmd_track",
+    for name in ("cmd_ingest", "cmd_score", "cmd_picks", "cmd_notify", "cmd_track",
                  "cmd_status", "cmd_readme_stats"):
         monkeypatch.setattr(cli, name, lambda: None)
     monkeypatch.setattr(cli, "_pdf_all", lambda: None)
@@ -394,7 +395,7 @@ def test_no_second_attempt_when_the_primary_tailor_worked(monkeypatch):
     from jobpipe import cli
 
     calls = []
-    for name in ("cmd_ingest", "cmd_score", "cmd_notify", "cmd_track",
+    for name in ("cmd_ingest", "cmd_score", "cmd_picks", "cmd_notify", "cmd_track",
                  "cmd_status", "cmd_readme_stats"):
         monkeypatch.setattr(cli, name, lambda: None)
     monkeypatch.setattr(cli, "_pdf_all", lambda: None)
@@ -419,7 +420,7 @@ def test_a_PARTIAL_tailor_failure_DOES_retry_on_the_fallback(monkeypatch):
     from jobpipe import cli
 
     calls = []
-    for name in ("cmd_ingest", "cmd_score", "cmd_notify", "cmd_track",
+    for name in ("cmd_ingest", "cmd_score", "cmd_picks", "cmd_notify", "cmd_track",
                  "cmd_status", "cmd_readme_stats"):
         monkeypatch.setattr(cli, name, lambda: None)
     monkeypatch.setattr(cli, "_pdf_all", lambda: None)
@@ -445,7 +446,7 @@ def _daily_with(monkeypatch, *, chain, budgets, keys):
     from jobpipe import cli
 
     calls = []
-    for name in ("cmd_ingest", "cmd_score", "cmd_notify", "cmd_track",
+    for name in ("cmd_ingest", "cmd_score", "cmd_picks", "cmd_notify", "cmd_track",
                  "cmd_status", "cmd_readme_stats"):
         monkeypatch.setattr(cli, name, lambda: None)
     monkeypatch.setattr(cli, "_pdf_all", lambda: None)

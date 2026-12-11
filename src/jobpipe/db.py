@@ -135,6 +135,89 @@ def archive_stale(days: int, statuses: tuple[str, ...] = ("discovered", "scored"
         return cur.rowcount
 
 
+# Statuses expire_old may close. Never applied/responded/skipped (the human's)
+# and never filtered/stale (already out of every list).
+EXPIRABLE = ("discovered", "scored", "shortlisted", "prepared", "queued")
+
+
+def parse_when(value) -> datetime | None:
+    """A source's posted_at as an aware UTC datetime, or None if unreadable.
+
+    The sources disagree on format (measured 2026-12-11): ISO with Z or an
+    offset (most), naive ISO (remotive), RFC 2822 without a zone
+    (weworkremotely), epoch milliseconds (lever). A zone-less value is taken as
+    UTC; a value in the future or before 2000 is treated as unreadable.
+    """
+    from email.utils import parsedate_to_datetime
+    s = str(value or "").strip()
+    if not s:
+        return None
+    dt = None
+    if s.isdigit():
+        n = int(s)
+        dt = datetime.fromtimestamp(n / 1000 if n > 10**11 else n, timezone.utc)
+    else:
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                dt = parsedate_to_datetime(s)
+            except (TypeError, ValueError, IndexError):
+                return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if not (datetime(2000, 1, 1, tzinfo=timezone.utc) <= dt
+            <= datetime.now(timezone.utc) + timedelta(days=1)):
+        return None
+    return dt
+
+
+def expire_old(days: int, statuses: tuple[str, ...] = EXPIRABLE) -> int:
+    """Close every open row whose job is more than `days` old: status 'expired'.
+
+    Age is from the OLDER of the board's posting date (when one is readable)
+    and the day JobPipe first saw the job (owner, 2026-12-11: "discard all the
+    job roles from the dashboard which are 30 days old"). A job first seen last
+    week but posted 40 days ago is 40 days old. Nothing is deleted; a row can be
+    put back with a plain UPDATE. archive_stale is the other, separate rule
+    (not SEEN for 21 days), and it never touches the review queue; this does.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    marks = ",".join("?" * len(statuses))
+    with connect() as c:
+        rows = c.execute(
+            f"SELECT id, posted_at, first_seen FROM jobs WHERE status IN ({marks})",
+            statuses).fetchall()
+        old = []
+        for r in rows:
+            dates = [d for d in (parse_when(r["posted_at"]), parse_when(r["first_seen"])) if d]
+            if dates and min(dates) < cutoff:
+                old.append((r["id"],))
+        c.executemany("UPDATE jobs SET status = 'expired' WHERE id = ?", old)
+        return len(old)
+
+
+def alert_mail_seen(message_ids) -> set[str]:
+    """Which of these job-alert emails an earlier run already parsed."""
+    ids = [m for m in message_ids if m]
+    if not ids:
+        return set()
+    with connect() as c:
+        found = set()
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            found |= {r[0] for r in c.execute(
+                f"SELECT message_id FROM alert_mail WHERE message_id IN "
+                f"({','.join('?' * len(chunk))})", chunk)}
+        return found
+
+
+def mark_alert_mail(message_id: str, board: str) -> None:
+    with connect() as c:
+        c.execute("INSERT OR IGNORE INTO alert_mail (message_id, board, read_at) "
+                  "VALUES (?, ?, ?)", (message_id, board, now()))
+
+
 def update(job_id: int, **fields) -> None:
     if not fields:
         return

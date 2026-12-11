@@ -75,8 +75,48 @@ def test_links_survive_as_bare_urls_next_to_their_title():
 
 
 def test_text_plain_is_preferred_when_present():
-    msg = _msg([("text/plain", "plain wins"), ("text/html", HTML)])
-    assert body_text(msg).strip() == "plain wins"
+    plain = "plain wins. " + "A real plain-text alert lists its jobs here. " * 6
+    msg = _msg([("text/plain", plain), ("text/html", HTML)])
+    assert body_text(msg).strip() == plain.strip()
+
+
+def test_a_placeholder_plain_part_does_not_hide_the_html():
+    """Hirist's text/plain is only "Please Enable HTML" (2026-12-11)."""
+    msg = _msg([("text/plain", "Please Enable HTML"), ("text/html", HTML)])
+    assert "Site Reliability Engineer" in body_text(msg)
+
+
+def test_a_short_plain_only_message_is_still_read():
+    assert body_text(_msg([("text/plain", "short note")])).strip() == "short note"
+
+
+AMP = ('<!doctype html><html amp4email><head><script async '
+       'src="https://cdn.ampproject.org/v0.js"></script><style amp-custom>'
+       '.btn_default{padding:6px}</style></head><body>AMP copy</body></html>')
+
+
+def test_the_amp_part_never_wins_over_html():
+    """2026-12-11: Naukri sends text/x-amp-html beside text/html. The AMP part
+    fell into `plain`, so the model read raw <script>/<style> source."""
+    for parts in ([("text/x-amp-html", AMP), ("text/html", HTML)],
+                  [("text/html", HTML), ("text/x-amp-html", AMP)]):
+        out = body_text(_msg(parts))
+        assert "Site Reliability Engineer" in out
+        assert "amp4email" not in out and "AMP copy" not in out
+
+
+def test_the_amp_part_is_read_as_html_when_it_is_all_there_is():
+    out = body_text(_msg([("text/x-amp-html", AMP)]))
+    assert out.strip() == "AMP copy"
+
+
+def test_the_amp_part_is_skipped_on_the_imap_path_too():
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m.set_content(AMP, subtype="x-amp-html")
+    m.add_alternative(HTML, subtype="html")
+    out = body_text(m)
+    assert "Site Reliability Engineer" in out and "amp4email" not in out
 
 
 # --- the hint list ----------------------------------------------------------

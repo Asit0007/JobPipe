@@ -22,6 +22,20 @@ HUMAN_ONLY = {
     "reason_for_leaving": "Keep it forward-looking and short. Never negative about your current employer.",
 }
 
+# Places where the owner would need a work visa (owner, 2026-12-11: UAE and
+# Thailand added to the search). For a job there, "Are you authorised to work
+# in India" is the wrong question and the true answer to the right one depends
+# on the employer's sponsorship, so it is the owner's to answer, never drafted.
+ABROAD = ("uae", "united arab emirates", "dubai", "abu dhabi", "sharjah", "ajman",
+          "ras al khaimah", "fujairah", "thailand", "bangkok", "chiang mai",
+          "phuket", "pattaya", "chonburi")
+
+
+def is_abroad(location: str | None) -> bool:
+    loc = (location or "").lower()
+    return any(place in loc for place in ABROAD)
+
+
 PROMPT = """Draft answers to standard job-application screening questions.
 
 CANDIDATE FACTS (the only truth available -- do not exceed them):
@@ -49,9 +63,8 @@ Cover these questions:
 3. Why are you interested in this role
 4. Describe a production incident you handled
 5. What is your experience with automation and infrastructure as code
-6. Are you authorised to work in India
-7. Do you have experience in a 24x7 or on-call environment
-
+6. Do you have experience in a 24x7 or on-call environment
+{auth_question}
 RULES:
 - If the JD demands a technology the candidate only has exposure to, answer with the
   true lower number and mark confidence "low". Never inflate a year count.
@@ -74,6 +87,7 @@ def generate_for(job, model: str | None = None, models: list[str] | None = None)
     if not bullets:
         return {"answers": [], "error": "No verified facts in config/facts.yaml"}
 
+    abroad = is_abroad(job["location"] if "location" in job.keys() else None)
     out, used = generate_json_chain(
         PROMPT.format(
             strong=", ".join(skills.get("strong", [])),
@@ -83,17 +97,38 @@ def generate_for(job, model: str | None = None, models: list[str] | None = None)
             bullets="\n".join(f"- {b}" for b in bullets),
             title=job["title"], company=job["company"],
             description=(job["description"] or "")[:4000],
+            auth_question="" if abroad else "7. Are you authorised to work in India\n",
         ),
         models=[model] if model else (models or TAILOR_CHAIN), temperature=0.3,
     )
+    out = out if isinstance(out, dict) else {"answers": out}
+    out["answers"] = _valid_answers(out.get("answers"))
     out["model"] = used
-    out["human_only"] = HUMAN_ONLY
+    out["human_only"] = dict(HUMAN_ONLY)
+    if abroad:
+        out["human_only"]["work_authorisation"] = (
+            f"This role is in {job['location']}: you would need a work visa. "
+            "Answer yourself, and ask whether the employer sponsors it.")
     return out
+
+
+def _valid_answers(answers) -> list[dict]:
+    """Only answers that carry a question and an answer, as text.
+
+    On 2026-12-10 a model returned an answer with no "question" key; render()
+    raised KeyError and ended the whole prepare stage after 11 documents (the
+    log then said "prepared 0"). A malformed answer is dropped, never guessed at.
+    """
+    if not isinstance(answers, list):
+        return []
+    return [a for a in answers if isinstance(a, dict)
+            and isinstance(a.get("question"), str) and a["question"].strip()
+            and isinstance(a.get("answer"), str) and a["answer"].strip()]
 
 
 def render(payload: dict) -> str:
     lines = ["## Screening answers\n"]
-    for a in payload.get("answers", []):
+    for a in _valid_answers(payload.get("answers")):
         flag = {"high": "", "medium": " *(verify)*", "low": " **(weak -- consider skipping this role)**"}
         lines.append(f"**{a['question']}**{flag.get(a.get('confidence'), '')}  \n{a['answer']}\n")
     lines.append("\n## You answer these yourself\n")

@@ -21,6 +21,7 @@ from urllib.parse import (parse_qs, parse_qsl, unquote, urlencode,
                           urlparse, urlunparse)
 from collections import Counter
 
+from .. import db
 from ..config import MODEL_SCORE, env, env_int
 from ..llm import generate_json
 from .base import make_job
@@ -91,7 +92,10 @@ JOB_LINK_HINTS = ("linkedin.com/jobs/view", "naukri.com/job-listings", "indeed.c
                   # bare "naukri.com/job-listings" hint above never matched: 5
                   # Naukri rows in total until 2026-10-11. Measured off real
                   # job_alerts_jasp mail that day, never guessed (7.35).
-                  "naukri.com/jd/job-listings")
+                  "naukri.com/jd/job-listings",
+                  # Hirist's posting page, once _unwrap has taken it out of the
+                  # SES tracking wrapper. Measured off real alerts 2026-12-11.
+                  "hirist.com/j/")
 
 # How far from a title a link may sit and still be considered its link. Anchor
 # markup puts the href just before the visible text, so the window is asymmetric
@@ -109,6 +113,32 @@ BOARDS = (
 )
 
 MAX_LINK_DISTANCE = 2000
+
+# How much email text one extraction call reads. A longer email is split into
+# several calls rather than cut off. It used to be cut: Indeed lays out each
+# posting as a ~900-char block (title, company, salary, snippet, age) with the
+# link at the END, so a 22-job alert runs to ~22k chars. Measured 2026-12-09
+# over a 3-day window: 28 of 46 Indeed emails, 16 of 25 Glassdoor and 2 of 5
+# Naukri were longer than 12,000 chars, and 114 Indeed + 178 Naukri posting
+# links sat past the cut -- never shown to the model, never counted as dropped.
+PROMPT_CHARS = 12000
+# A runaway email (a newsletter caught by the label) must not eat the budget.
+MAX_CHUNKS = 4
+
+# How far after a repeated title its own company name may sit. Indeed puts the
+# company on the line right below the title ("DevOps Engineer\nAcme - Pune").
+COMPANY_WINDOW = 200
+
+# Indeed escapes its snippet markup twice, so after body_text() strips the real
+# tags, every snippet still carries `&lt;ul style="list-style-type:circle;
+# Margin-top: 0px;..."&gt; &lt;li&gt;` -- about 150 chars of chrome per posting,
+# which ate the prompt budget and was copied "verbatim" into the stored
+# description. Only a whole escaped tag with no `&` inside is removed.
+_ESCAPED_TAG = re.compile(r"&lt;/?[a-zA-Z][^&<>]*?&gt;")
+
+
+def _strip_escaped_markup(text: str) -> str:
+    return _ESCAPED_TAG.sub(" ", text)
 
 
 def link_hints() -> tuple[str, ...]:
@@ -190,6 +220,12 @@ def _disarm(url: str) -> str:
     return urlunparse(parts._replace(query=urlencode(kept)))
 
 
+# Amazon SES click tracking carries the real URL percent-encoded in the PATH,
+# not a query parameter: measured 2026-12-11 on every Hirist alert link,
+#   postoffice.hirist.com/CL0/https:%2F%2Fwww.hirist.com%2Fj%2F<slug>/1/<id>/<sig>
+_SES_WRAPPED = re.compile(r"/CL0/(https?(?::|%3A)[^/]+)", re.I)
+
+
 def _unwrap(url: str) -> str:
     """The real destination of a tracking/auto-login wrapper, else the url.
 
@@ -197,6 +233,11 @@ def _unwrap(url: str) -> str:
     holds something else is left alone rather than guessed at. The result is
     disarmed either way -- an un-wrapped link can carry an action param too.
     """
+    ses = _SES_WRAPPED.search(url)
+    if ses:
+        inner = unquote(ses.group(1)).strip()
+        if inner.lower().startswith(("http://", "https://")):
+            return _disarm(inner)
     try:
         q = parse_qs(urlparse(url).query)
     except ValueError:
@@ -237,6 +278,31 @@ def _job_links(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def _chunks(text: str, size: int = PROMPT_CHARS) -> list[str]:
+    """The email in pieces of at most `size` chars, each cut just after a
+    posting link so no posting is split from its own link.
+
+    Every board measured renders the posting link AFTER its title (Indeed at
+    the end of the block, LinkedIn/Glassdoor as "anchor text url"), so cutting
+    after a link keeps each title and its link in the same piece. A piece with
+    no posting link in reach is cut at the last line break instead.
+    """
+    hints = link_hints()
+    ends = [m.end() for m in LINK_RE.finditer(text)
+            if any(h in _unwrap(m.group(0)).lower() for h in hints)]
+    out, start = [], 0
+    while len(text) - start > size:
+        limit = start + size
+        cut = max((e for e in ends if start < e <= limit), default=0)
+        if not cut:
+            nl = text.rfind("\n", start + 1, limit)
+            cut = nl if nl > start else limit
+        out.append(text[start:cut])
+        start = cut
+    out.append(text[start:])
+    return [c for c in out if c.strip()]
+
+
 # Glassdoor renders a posting heading as "<Company> <rating> * <Job title>",
 # so the title the model copies back carries the company name and a star
 # rating. Measured 2026-09-06: 20 rows, every one of them alert:glassdoor.
@@ -269,14 +335,31 @@ def _clean_title(title: str) -> str:
 
 
 def _match_link(title: str, text: str, links: list[tuple[int, str]],
-                claimed: set[str]) -> str:
-    """The unclaimed posting link nearest to where this title appears."""
+                claimed: set[str], company: str = "") -> str:
+    """The unclaimed posting link nearest to where this title appears.
+
+    When the title text occurs more than once, only the occurrences with this
+    posting's company right after them count. Measured 2026-12-09: an Indeed
+    alert listing three "DevOps Engineer" postings at different companies
+    always located the FIRST occurrence (inside the alert's own heading, "22
+    new devops engineer vacancies"), so the 2nd and 3rd found every link near
+    it claimed and were dropped. If no occurrence has the company after it,
+    the first occurrence is used, exactly as before.
+    """
     if not links or not title:
         return ""
-    pos = text.lower().find(title.lower().strip())
-    if pos < 0:
+    low, t = text.lower(), title.lower().strip()
+    spots = [m.start() for m in re.finditer(re.escape(t), low)]
+    if not spots:
         return ""                       # model paraphrased; refuse to guess
-    candidates = [(abs(lp - pos), url) for lp, url in links if url not in claimed]
+    c = company.lower().strip()
+    if len(spots) > 1 and c:
+        named = [p for p in spots if c in low[p + len(t): p + len(t) + COMPANY_WINDOW]]
+        spots = named or spots[:1]
+    else:
+        spots = spots[:1]
+    candidates = [(abs(lp - p), url) for p in spots
+                  for lp, url in links if url not in claimed]
     if not candidates:
         return ""
     distance, url = min(candidates)
@@ -309,31 +392,54 @@ def fetch(log=print) -> list[dict]:
     # 7.32's lesson (a confidently wrong diagnostic is worse than none) in code
     # written the day before.
     no_links: Counter[str] = Counter()
+    # Each run reads a 3-day window, so most emails were already parsed by an
+    # earlier run; re-parsing one costs a model call and finds only rows the
+    # database already has. Remembered by Message-ID, and only after every
+    # piece of the email parsed -- a failed parse is tried again next run.
+    seen = db.alert_mail_seen([headers(m).get("message-id", "") for m in msgs])
+    skipped = calls = 0
+    cut_short: Counter[str] = Counter()
     for msg in msgs:
-        text = body_text(msg)
-        if not text:
+        hdr = headers(msg)
+        mid = hdr.get("message-id", "")
+        if mid and mid in seen:
+            skipped += 1
             continue
-        sender = headers(msg).get("from", "")
-        sender_l = sender.lower()
+        text = _strip_escaped_markup(body_text(msg) or "")
+        if not text.strip():
+            continue
+        sender_l = hdr.get("from", "").lower()
         board = next((b for token, b in BOARDS if token in sender_l), "email")
 
-        links = _job_links(text)
-        if not links:
+        if not _job_links(text):
             no_links[board] += 1
 
-        try:
-            parsed = generate_json(
-                PROMPT.format(body=text[:12000]), model=MODEL_SCORE, temperature=0.0
-            )
-        except Exception as e:
-            log(f"  gmail_alert: parse failed ({type(e).__name__})")
-            continue
+        pieces = _chunks(text)
+        if len(pieces) > MAX_CHUNKS:
+            cut_short[board] += 1
+            pieces = pieces[:MAX_CHUNKS]
+        found, ok = [], True
+        for piece in pieces:
+            calls += 1
+            try:
+                parsed = generate_json(
+                    PROMPT.format(body=piece), model=MODEL_SCORE, temperature=0.0
+                )
+            except Exception as e:
+                log(f"  gmail_alert: parse failed ({type(e).__name__})")
+                ok = False
+                continue
+            # Titles are located in the piece the model read, never the whole
+            # email, so a title can only pair with a link the model saw beside it.
+            found.append((piece, _job_links(piece), _jobs_in(parsed)))
+        if ok and mid:
+            db.mark_alert_mail(mid, board)
 
         claimed: set[str] = set()
-        for j in _jobs_in(parsed):
+        for piece, links, j in ((p, ln, j) for p, ln, js in found for j in js):
             if not j.get("title") or not j.get("company"):
                 continue
-            url = _match_link(j["title"], text, links, claimed)
+            url = _match_link(j["title"], piece, links, claimed, j["company"])
             if not url:
                 # No confident link. Dropping it beats attaching the wrong one:
                 # a wrong URL sends you to apply for somebody else's job.
@@ -362,7 +468,11 @@ def fetch(log=print) -> list[dict]:
             ))
 
     at_cap = " -- AT THE CAP, raise GMAIL_ALERT_MAX" if len(msgs) >= cap else ""
-    log(f"  gmail_alert: {len(jobs)} from {len(msgs)} of max {cap} emails{at_cap}")
+    log(f"  gmail_alert: {len(jobs)} from {len(msgs)} of max {cap} emails{at_cap}"
+        f" ({skipped} already read, {calls} model call(s))")
+    for board, n in cut_short.most_common():
+        log(f"  gmail_alert: {n} email(s) from {board} longer than"
+            f" {MAX_CHUNKS * PROMPT_CHARS} chars -- the rest of each was not read")
     # A hint is missing only when the email carried NO recognisable link at all.
     for board, n in no_links.most_common():
         log(f"  gmail_alert: {n} email(s) from {board} carried no recognisable"

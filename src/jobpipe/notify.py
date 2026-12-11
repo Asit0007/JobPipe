@@ -6,6 +6,7 @@ the link opens the real posting in your browser, where YOU apply.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 
@@ -70,7 +71,81 @@ def _send(text: str) -> bool:
     return False
 
 
+def _send_document(path: Path, caption: str) -> bool:
+    """Attach a local file (the tailored PDF). Plain caption: no parse step to fail."""
+    token, chat = env("TELEGRAM_BOT_TOKEN"), env("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        print(f"[document] {path.name}: {caption}")
+        return False
+    with path.open("rb") as fh:
+        r = httpx.post(API.format(token=token).replace("sendMessage", "sendDocument"),
+                       timeout=60, data={"chat_id": chat, "caption": caption[:1000]},
+                       files={"document": (path.name, fh, "application/pdf")})
+    if r.status_code != 200:
+        print(f"  ! telegram refused the PDF ({r.status_code}): {r.text[:120]}")
+    return r.status_code == 200
+
+
+def _pdf_for(job) -> Path | None:
+    """The tailored document's PDF: resume_path is out/<id>_<slug>.md."""
+    if not job["resume_path"]:
+        return None
+    pdf = Path(job["resume_path"]).with_suffix(".pdf")
+    return pdf if pdf.exists() else None
+
+
+BOARD_NAMES = {"naukri": "Naukri", "linkedin": "LinkedIn", "indeed": "Indeed",
+               "glassdoor": "Glassdoor", "foundit": "foundit", "weworkremotely": "We Work Remotely",
+               "remoteok": "Remote OK"}
+
+
+def _board_name(b: str) -> str:
+    return BOARD_NAMES.get(b, (b or "other").replace("_", " ").title())
+
+
+def send_picks(log=print) -> int:
+    """Today's Naukri/LinkedIn picks (picks.py) as their own block. Returns how
+    many were delivered. A failure here never stops the normal queue below."""
+    from . import picks
+    try:
+        picks.choose(log=log)
+        rows = picks.unsent()
+    except Exception as e:
+        log(f"  ! picks: {type(e).__name__}: {e}")
+        return 0
+    if not rows:
+        return 0
+    by_board = {}
+    for r in rows:
+        by_board[r["pick_board"]] = by_board.get(r["pick_board"], 0) + 1
+    counts = ", ".join(f"{n} {_board_name(b)}" for b, n in by_board.items())
+    _send(f"*Today's {len(rows)} best matches* - {now()[:10]}\n{_md(counts)}\n"
+          "Each comes with its tailored résumé. Apply yourself, and check every "
+          "screening answer before you submit.")
+    sent = 0
+    for job in rows:
+        board = _board_name(job["pick_board"])
+        msg = (f"*{_md(board)} pick* | *{job['score']}* | {_md(job['title'])}\n"
+               f"{_md(job['company'])} - {_md(job['location'] or 'n/a')}\n\n"
+               f"_{_md(job['score_reason'])}_")
+        pdf = _pdf_for(job)
+        if not pdf:
+            msg += "\n\nNo tailored résumé yet: use your general one."
+        msg += _links(job)
+        if not _send(msg):
+            continue
+        if pdf:
+            _send_document(pdf, f"Tailored résumé + screening answers: {job['company']} - {job['title']}")
+        picks.mark_sent(job["id"])
+        if job["status"] == "prepared":
+            db.update(job["id"], status="queued", notified_at=now())
+        sent += 1
+    log(f"sent {sent} of {len(rows)} pick(s) ({counts})")
+    return sent
+
+
 def run(log=print) -> None:
+    send_picks(log=log)
     cap = profile()["thresholds"]["notify_daily_cap"]
     rows = db.fetch(status="prepared", limit=cap)
     if not rows:

@@ -448,6 +448,12 @@ def cmd_notify():
     run()
 
 
+def cmd_picks():
+    """Choose today's Naukri/LinkedIn picks (idempotent per day). `cli picks`"""
+    from .picks import choose
+    choose()
+
+
 # Fallback tailor. Measured 2026-08-30: zero drift flags across 16 documents
 # once the never_claim gate existed, which is what made flash-lite safe here.
 # It is also the only model on this key with a large daily quota (CLAUDE.md 6).
@@ -534,6 +540,8 @@ def cmd_daily():
 
     stage("ingest", cmd_ingest)
     stage("score", cmd_score)
+    # Before prepare, so the picks are tailored first (tailor.candidates).
+    stage("picks", cmd_picks)
 
     # --- prepare, budget-sized and with a fallback -------------------------
     print("\n=== prepare " + "=" * 51)
@@ -728,6 +736,9 @@ def cmd_status():
     stale = profile()["thresholds"].get("stale_after_days")
     if stale:
         print(f"postings are archived after {stale} days without a sighting")
+    expire = profile()["thresholds"].get("expire_after_days")
+    if expire:
+        print(f"jobs leave the queue {expire} days after they were posted or first seen")
 
 
 COMMANDS = {k[4:].replace("_", "-"): v for k, v in list(globals().items()) if k.startswith("cmd_")}

@@ -74,3 +74,20 @@ CREATE TABLE IF NOT EXISTS runs (
     ok         INTEGER,
     detail     TEXT
 );
+
+-- One row per job-alert email gmail_alerts has fully parsed, so the 3-day
+-- re-read window costs a model call only for mail no earlier run has read.
+CREATE TABLE IF NOT EXISTS alert_mail (
+    message_id  TEXT PRIMARY KEY,   -- the Message-ID header
+    board       TEXT,
+    read_at     TEXT NOT NULL
+);
+
+-- picks.py: the day's Naukri/LinkedIn roles for the owner to apply to by hand.
+-- A job is picked once, ever; sent_at NULL means Telegram has not taken it.
+CREATE TABLE IF NOT EXISTS picks (
+    job_id     INTEGER PRIMARY KEY,
+    board      TEXT NOT NULL,       -- naukri | linkedin
+    picked_on  TEXT NOT NULL,       -- the owner's calendar day (IST)
+    sent_at    TEXT
+);

@@ -125,7 +125,18 @@ def candidates(limit: int) -> list:
     """
     taken = db.listing_keys(("prepared", "queued") + db.CLOSED)
     out = []
-    for r in db.fetch(status="shortlisted", limit=5000):
+    # Today's Naukri/LinkedIn picks (picks.py) go first: they are the roles the
+    # owner applies to today, and a pick at score 45 would otherwise wait
+    # behind ~190 shortlisted rows for a 15-a-day budget and never get a
+    # document. Stable sort, so the rest keep their score order.
+    try:
+        from .picks import ids_for
+        first = ids_for()
+    except Exception:
+        first = set()
+    rows = sorted(db.fetch(status="shortlisted", limit=5000),
+                  key=lambda r: r["id"] not in first)
+    for r in rows:
         key = listing_key(r["company"], r["title"])
         if key in taken:
             continue

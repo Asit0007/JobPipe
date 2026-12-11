@@ -98,3 +98,20 @@ def test_the_model_line_survives_a_markdown_round_trip(tmp_path):
                                                  None,
                                                  models={"tailor": LITE})["models"])
     assert LITE in again
+
+
+# --- malformed screening answers (2026-12-10) ------------------------------
+
+def test_a_screening_answer_without_a_question_is_dropped_not_fatal():
+    """A model returned an answer with no "question"; render() raised KeyError
+    and ended the whole prepare stage after 11 documents."""
+    from jobpipe import screening
+    payload = {"answers": [{"answer": "4 years", "confidence": "high"},
+                           {"question": "Years of AWS?", "answer": "3", "confidence": "low"},
+                           "not a dict", {"question": "Q", "answer": None}],
+               "human_only": {}}
+    out = screening.render(payload)
+    assert "Years of AWS?" in out
+    assert out.count("**") >= 2 and "4 years" not in out
+    assert len(screening._valid_answers(payload["answers"])) == 1
+    assert screening._valid_answers({"jobs": []}) == []

@@ -321,6 +321,11 @@ def run(log=print) -> None:
         n = db.archive_stale(int(stale_days))
         if n:
             log(f"archived {n} posting(s) not seen in {stale_days} days")
+    expire_days = p["thresholds"].get("expire_after_days")
+    if expire_days:
+        n = db.expire_old(int(expire_days))
+        if n:
+            log(f"expired {n} job(s) posted or first seen over {expire_days} days ago")
 
     # Postings that arrived without a description would die in the prefilter for
     # free and for the wrong reason. Fill them in first.
